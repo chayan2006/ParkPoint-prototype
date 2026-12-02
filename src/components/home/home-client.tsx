@@ -140,7 +140,7 @@ function QuickStats({ parkedLabel }: { parkedLabel?: string }) {
       <StatCard icon={Gauge} tint="blue" label="Free now" value={data ? free : "…"} sub={data ? `of ${cap} spots` : undefined} />
       <StatCard icon={TrendingDown} tint="green" label="Most space" value={short(calm?.name)} sub={calm ? `${calm.pct}% full` : undefined} />
       <StatCard icon={TrendingUp} tint="red" label="Busiest" value={short(busy?.name)} sub={busy ? `${busy.pct}% full` : undefined} />
-      <StatCard icon={Bike} tint="purple" label="Your bike" value={parkedLabel ?? "Log in"} sub={parkedLabel ? (parkedLabel === "None" ? "not parked yet" : "parked now") : "to save your spot"} />
+      <StatCard icon={Bike} tint="purple" label="Your bike" value={parkedLabel ?? "Log in"} sub={!parkedLabel ? "to save your spot" : parkedLabel === "…" ? "checking…" : parkedLabel === "None" ? "not parked yet" : "parked now"} />
     </div>
   );
 }

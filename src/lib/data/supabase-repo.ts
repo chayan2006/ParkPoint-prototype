@@ -46,6 +46,21 @@ function maybe<T>(res: { data: unknown; error: PostgrestError | null }): T | nul
   return (res.data ?? null) as T | null;
 }
 
+// Short per-instance cache for data that rarely changes (lots, zones, blocks,
+// walk times, settings). Saves several database round trips per request.
+const cache = new Map<string, { at: number; value: unknown }>();
+async function cached<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return structuredClone(hit.value) as T;
+  const value = await load();
+  cache.set(key, { at: Date.now(), value });
+  return structuredClone(value);
+}
+export function clearRepoCache(...keys: string[]) {
+  if (!keys.length) cache.clear();
+  for (const k of keys) cache.delete(k);
+}
+
 const chunk = <T,>(xs: T[], n = 500) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
 export class SupabaseRepo implements Repo {
@@ -99,54 +114,66 @@ export class SupabaseRepo implements Repo {
 
   // ---- campus ----
   async listLots() {
-    return rows<Lot>(await this.db.from("lots").select("*")).sort(lotOrder);
+    return cached("lots", 60_000, async () => rows<Lot>(await this.db.from("lots").select("*")).sort(lotOrder));
   }
   async insertLot(l: Omit<Lot, "id">) {
+    clearRepoCache("lots");
     return row<Lot>(await this.db.from("lots").insert(l).select().single());
   }
   async updateLot(id: string, patch: Partial<Lot>) {
+    clearRepoCache("lots");
     return row<Lot>(await this.db.from("lots").update(patch).eq("id", id).select().single(), "Lot");
   }
   async deleteLot(id: string) {
+    clearRepoCache();
     check((await this.db.from("lots").delete().eq("id", id)).error);
   }
   async listZones() {
-    return rows<Zone>(await this.db.from("zones").select("*").order("code"));
+    return cached("zones", 5_000, async () => rows<Zone>(await this.db.from("zones").select("*").order("code")));
   }
   async getZoneByCode(code: string) {
-    return maybe<Zone>(await this.db.from("zones").select("*").eq("code", code.trim().toUpperCase()).maybeSingle());
+    const c = code.trim().toUpperCase();
+    return (await this.listZones()).find((z) => z.code === c) ?? null;
   }
   async insertZone(z: Omit<Zone, "id" | "updated_at" | "manual_adjustment" | "qr_version">) {
+    clearRepoCache("zones");
     return row<Zone>(await this.db.from("zones").insert(z).select().single());
   }
   async updateZone(id: string, patch: Partial<Zone>) {
+    clearRepoCache("zones");
     return row<Zone>(
       await this.db.from("zones").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id).select().single(),
       "Zone",
     );
   }
   async deleteZone(id: string) {
+    clearRepoCache("zones");
     check((await this.db.from("zones").delete().eq("id", id)).error);
   }
   async listBlocks() {
-    return rows<Block>(await this.db.from("blocks").select("*").order("name"));
+    return cached("blocks", 60_000, async () => rows<Block>(await this.db.from("blocks").select("*").order("name")));
   }
   async insertBlock(b: Omit<Block, "id">) {
+    clearRepoCache("blocks");
     return row<Block>(await this.db.from("blocks").insert(b).select().single());
   }
   async updateBlock(id: string, patch: Partial<Block>) {
+    clearRepoCache("blocks");
     return row<Block>(await this.db.from("blocks").update(patch).eq("id", id).select().single(), "Block");
   }
   async deleteBlock(id: string) {
+    clearRepoCache("blocks", "walks");
     check((await this.db.from("blocks").delete().eq("id", id)).error);
   }
   async listWalks() {
-    return rows<Walk>(await this.db.from("lot_block_walk").select("*"));
+    return cached("walks", 60_000, async () => rows<Walk>(await this.db.from("lot_block_walk").select("*")));
   }
   async upsertWalk(w: Walk) {
+    clearRepoCache("walks");
     check((await this.db.from("lot_block_walk").upsert(w, { onConflict: "lot_id,block_id" })).error);
   }
   async deleteWalk(lotId: string, blockId: string) {
+    clearRepoCache("walks");
     check((await this.db.from("lot_block_walk").delete().eq("lot_id", lotId).eq("block_id", blockId)).error);
   }
 
@@ -206,12 +233,16 @@ export class SupabaseRepo implements Repo {
 
   // ---- settings ----
   async getSettings() {
+    return cached("settings", 30_000, () => this.loadSettings());
+  }
+  private async loadSettings() {
     const r = maybe<Settings & { id: number }>(await this.db.from("app_settings").select("*").eq("id", 1).maybeSingle());
     if (!r) throw new AppError(500, "no_settings", "app_settings row missing. Run supabase/seed.sql.");
     const { id: _id, ...rest } = r;
     return rest as Settings;
   }
   async updateSettings(patch: Partial<Settings>) {
+    clearRepoCache("settings");
     const r = row<Settings & { id: number }>(await this.db.from("app_settings").update(patch).eq("id", 1).select().single());
     const { id: _id, ...rest } = r;
     return rest as Settings;
@@ -226,6 +257,7 @@ export class SupabaseRepo implements Repo {
   }
 
   async resetDemo(seed: SeedData) {
+    clearRepoCache();
     const db = this.db;
     const all = "00000000-0000-0000-0000-000000000000";
     const now = Date.now();

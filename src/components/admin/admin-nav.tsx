@@ -9,6 +9,7 @@ const LINKS = [
   { href: "/admin/lots", label: "Lots & zones" },
   { href: "/admin/qr", label: "QR codes" },
   { href: "/admin/analytics", label: "Analytics" },
+  { href: "/demo", label: "Demo tools" },
 ];
 
 export function AdminNav() {

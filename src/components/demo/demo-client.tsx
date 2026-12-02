@@ -3,7 +3,6 @@
 import { Loader2, Play, QrCode, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import useSWR from "swr";
 import { toast } from "sonner";
 import { LotCard, LotCardSkeleton } from "@/components/occupancy";
 import {
@@ -24,30 +23,37 @@ interface ZoneLink {
   path: string;
 }
 
-interface Rush {
-  running: boolean;
+interface RushLog {
   step: number;
   total: number;
-  phase: "leaving" | "arriving" | "done";
-  log: string[];
+  phase: "leaving" | "arriving";
+  message: string;
 }
+
+const STEPS = 15;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function DemoClient({ zones }: { zones: ZoneLink[] }) {
   const occ = useOccupancy();
-  const [polling, setPolling] = useState(false);
-  const rush = useSWR<Rush>("/api/demo/rush", { refreshInterval: polling ? 1000 : 0 });
   const [busy, setBusy] = useState<"rush" | "reset" | null>(null);
-  const running = !!rush.data?.running;
-  if (polling && rush.data && !rush.data.running) setPolling(false);
+  const [rush, setRush] = useState<{ step: number; log: string[]; phase: string } | null>(null);
+  const running = busy === "rush";
 
+  // The page drives the rush: one server step every 2 s (works on serverless hosting too).
   async function startRush() {
     setBusy("rush");
+    setRush({ step: 0, log: [], phase: "leaving" });
+    toast.success("Class-change rush started (about 30 seconds)");
     try {
-      await rush.mutate(await api<Rush>("/api/demo/rush", { method: "POST" }), { revalidate: false });
-      setPolling(true);
-      toast.success("Class-change rush started (about 30 seconds)");
+      for (let step = 0; step < STEPS; step++) {
+        const t0 = Date.now();
+        const r = await api<RushLog>("/api/demo/rush", { body: { step } });
+        setRush((cur) => ({ step: step + 1, phase: r.phase, log: [...(cur?.log ?? []), r.message].slice(-6) }));
+        void occ.mutate();
+        await wait(Math.max(0, 2000 - (Date.now() - t0)));
+      }
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't start the rush.");
+      toast.error(e instanceof ApiError ? e.message : "The rush stopped early.");
     } finally {
       setBusy(null);
     }
@@ -58,7 +64,8 @@ export function DemoClient({ zones }: { zones: ZoneLink[] }) {
     try {
       await api("/api/demo/reset", { method: "POST" });
       clearCachedBike();
-      await Promise.all([occ.mutate(), rush.mutate()]);
+      setRush(null);
+      await occ.mutate();
       toast.success("Demo data reset");
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "Couldn't reset.");
@@ -101,7 +108,7 @@ export function DemoClient({ zones }: { zones: ZoneLink[] }) {
         <Card className="gap-3 px-4 py-4">
           <div className="flex flex-wrap gap-2">
             <Button onClick={startRush} disabled={running || !!busy}>
-              {busy === "rush" || running ? <Loader2 className="animate-spin" /> : <Play />} Simulate class-change rush
+              {running ? <Loader2 className="animate-spin" /> : <Play />} Simulate class-change rush
             </Button>
             <AlertDialog>
               <AlertDialogTrigger asChild>
@@ -113,7 +120,7 @@ export function DemoClient({ zones }: { zones: ZoneLink[] }) {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Reset all demo data?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    Puts every lot, session, vehicle and report back to the seed (Main about 90% full). Accounts created during testing are removed in demo mode.
+                    Puts every lot, session, vehicle and report back to the seed (Main about 90% full). Check-ins made during testing are cleared.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -123,15 +130,14 @@ export function DemoClient({ zones }: { zones: ZoneLink[] }) {
               </AlertDialogContent>
             </AlertDialog>
           </div>
-          {rush.data && (rush.data.running || rush.data.step > 0) && (
+          {rush && (
             <div className="space-y-2" aria-live="polite">
               <p className="text-sm font-semibold">
-                {rush.data.running ? (rush.data.phase === "leaving" ? "Class ended: riders leaving…" : "Next class: riders arriving…") : "Rush finished."} Step {rush.data.step} of{" "}
-                {rush.data.total}
+                {running ? (rush.phase === "leaving" ? "Class ended: riders leaving…" : "Next class: riders arriving…") : "Rush finished."} Step {rush.step} of {STEPS}
               </p>
-              <Progress value={(rush.data.step / rush.data.total) * 100} />
+              <Progress value={(rush.step / STEPS) * 100} />
               <ul className="space-y-0.5 text-xs text-muted-foreground">
-                {rush.data.log.map((l, i) => (
+                {rush.log.map((l, i) => (
                   <li key={i}>{l}</li>
                 ))}
               </ul>

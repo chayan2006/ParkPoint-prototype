@@ -81,7 +81,7 @@ function Sidebar({ isActive }: { isActive: (href: string) => boolean }) {
   const staff = [
     ...(user && user.role !== "rider" ? [{ href: "/attendant", label: "Attendant", icon: ShieldCheck }] : []),
     ...(user?.role === "admin" ? [{ href: "/admin", label: "Admin", icon: LayoutDashboard }] : []),
-    ...(cfg.demoTools ? [{ href: "/demo", label: "Demo tools", icon: FlaskConical }] : []),
+    ...(cfg.demoTools && (cfg.mode === "demo" || user?.role === "admin") ? [{ href: "/demo", label: "Demo tools", icon: FlaskConical }] : []),
   ];
   const item = ({ href, label, icon: Icon }: (typeof SIDEBAR)[number]) => {
     const active = isActive(href);

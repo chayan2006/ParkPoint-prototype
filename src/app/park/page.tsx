@@ -23,7 +23,7 @@ export default function ParkPage() {
           <Compass /> Not parked yet? Where should I park?
         </Link>
       </Button>
-      {env.demoTools && (
+      {env.demoTools && env.mode === "demo" && (
         <p className="text-center text-sm text-muted-foreground">
           No printed QR?{" "}
           <Link href="/demo" className="font-semibold text-primary underline-offset-4 hover:underline">

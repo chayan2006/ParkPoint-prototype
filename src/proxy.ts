@@ -5,9 +5,10 @@ import { NextResponse, type NextRequest } from "next/server";
 // (Server Components can read cookies but not write them). In demo mode this
 // is a no-op.
 export async function proxy(request: NextRequest) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-  const service = process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.SUPABASE_SECRET_KEY;
+  const val = (v?: string) => (v && v !== "[SENSITIVE]" ? v : undefined);
+  const url = val(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const key = val(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) ?? val(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY);
+  const service = val(process.env.SUPABASE_SERVICE_ROLE_KEY) ?? val(process.env.SUPABASE_SECRET_KEY);
   if (!url || !key || !service) return NextResponse.next();
 
   let response = NextResponse.next({ request });

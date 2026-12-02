@@ -4,6 +4,8 @@ A mobile-first web app prototype for two-wheeler parking at LPU (Main Parking at
 
 Riders scan a QR code at their parking zone to check in. The app remembers where the bike is and shows it on a map later. Live occupancy and a "Where should I park?" suggestion steer riders toward lots that have space. Attendants see who is parked in their lot and fix count drift. Admins manage lots, zones and QR codes, and get analytics.
 
+**Live:** https://park-point-prototype.vercel.app (Vercel + Supabase)
+
 > **All campus figures are placeholders.** Capacities, coordinates and walking times live in one file, `src/config/campus.ts`, and must be replaced with real counts before any real use.
 
 ---
@@ -25,7 +27,9 @@ Open http://localhost:3000. With no Supabase settings the app uses built-in demo
 | Attendant (Main Parking) | `EMP4001` | `attend123` |
 | Admin | `ADM0001` | `admin123` |
 
-`/demo` has "Simulate scan" buttons for every zone, "Simulate class-change rush" (about 30 seconds of live changes) and "Reset demo data". Restarting the server also resets the demo data.
+`/demo` has "Simulate scan" buttons for every zone, "Simulate class-change rush" (about 30 seconds of live changes) and "Reset demo data". Restarting the server also resets the demo data. On the live (Supabase) site, `/demo` is for the admin login only.
+
+> **Before a demo on the live site, log in as admin and press /demo → Reset demo data.** The seeded "parked now" bikes auto-close after 12 hours, so a day later the lots look nearly empty.
 
 ## Scripts
 
@@ -38,6 +42,7 @@ Open http://localhost:3000. With no Supabase settings the app uses built-in demo
 | `npm run db:seed-sql` | Regenerate `supabase/seed.sql` from `src/config/campus.ts` |
 | `npm run db:check` | Run `schema.sql` + `seed.sql` in an embedded Postgres (PGlite) and check RLS, the view, triggers and the one-active-session index |
 | `npm run db:demo-users` | Create the three demo logins in Supabase Auth |
+| `npm run db:setup` | Run schema + seed + demo logins from your computer (needs a real database URL and service key in `.env.local`) |
 | `npm run lint`, `npm run typecheck` | ESLint and TypeScript |
 
 ## Environment variables
@@ -50,9 +55,23 @@ Copy `.env.example` to `.env.local`. Every value is optional.
 | `QR_SECRET` | Signs the zone QR codes. **Set it for any shared deployment.** Changing it invalidates every printed QR. |
 | `AUTH_SECRET` | Signs demo-mode login cookies. |
 | `AUTH_EMAIL_DOMAIN` | Synthetic email domain for Supabase Auth (default `riders.parkpoint.test`). |
-| `ENABLE_DEMO_TOOLS` | Shows `/demo` to admins when running on Supabase. |
+| `ENABLE_DEMO_TOOLS` | Set to `false` to hide `/demo` (on Supabase it is admin-only anyway). |
 
-## Using Supabase
+## Deploying (Vercel + Supabase), as the live site does
+
+1. Import the GitHub repo in Vercel (framework: Next.js, root `./`).
+2. Under **Environment Variables**, add `QR_SECRET` and `AUTH_SECRET` (two long random strings).
+3. Under **Optional Integrations**, click **Add** next to **Supabase**. Vercel creates the database and sets the Supabase variables (URL, keys and Postgres connection strings).
+4. Deploy. The database is empty at first, so load it once:
+   ```bash
+   curl -X POST https://<your-site>.vercel.app/api/setup -H "Authorization: Bearer <AUTH_SECRET>"
+   ```
+   This creates the tables, loads the demo data and makes the demo logins. It refuses to run once the tables exist, so it can't wipe data later.
+5. `vercel.json` pins the server region to `sin1` (Singapore) because the database is in ap-southeast-1. If your database is elsewhere, change the region to match (e.g. `bom1` for Mumbai, `iad1` for US East); a mismatch makes every page slow.
+
+Note: `vercel env pull` writes `[SENSITIVE]` instead of secret values, so you can't copy the database password or service key that way. The app treats those placeholders as unset and falls back to demo data locally.
+
+## Using your own Supabase project
 
 1. Create a Supabase project. In **Authentication → Providers → Email**, you can leave "Confirm email" on: the app creates users through the admin API, already confirmed.
 2. In the SQL editor, run `supabase/schema.sql`, then `supabase/seed.sql`.
@@ -108,9 +127,11 @@ The QR link format is `https://<app>/s/<ZONE-CODE>?k=<signature>`, where the sig
 ## Known limitations
 
 - **Demo data lives in server memory.** It resets when the server restarts and isn't shared between server instances, so demo mode doesn't suit serverless hosting with many instances. Use Supabase for that.
-- **Rate limiting and the class-change rush run in process memory.** A multi-instance deployment needs a shared store (e.g. Redis or a Postgres table) for rate limits and a cron job for simulations.
+- **Rate limiting runs in process memory**, so on Vercel each server copy counts separately. A shared store (e.g. Redis or a Postgres table) would make it exact.
+- **Live data ages:** seeded "parked now" sessions auto-close after 12 hours. Reset the demo data before presenting.
+- **Settings, zones and lots are cached for a few seconds per server copy** (zones 5 s, others up to 60 s), so an admin edit can take that long to show everywhere.
 - **Check-in capacity isn't transactional on Supabase.** Two riders racing for the last spot could both get it. The one-active-session-per-vehicle rule is enforced by the database.
-- **The Supabase path is not tested against a live project.** `schema.sql` and `seed.sql` are tested in PGlite (real Postgres, with stand-ins for Supabase's `auth` schema and roles), and the repository code type-checks. Demo mode is tested end to end.
+- **Supabase is tested on the live site** (the acceptance flow passes there), and `schema.sql`/`seed.sql` are also checked in PGlite. Features such as the camera scanner, photos, the geofence and installing the PWA still need testing on real phones.
 - **Counts depend on riders scanning.** People who don't scan, or forget to check out, cause drift until an attendant corrects it or auto-close runs.
 - **A photographed QR still works if the geofence is off,** and GPS indoors or near tall blocks can be 20–50 m out.
 - **No push notifications.** The "Still parked?" reminder only shows when the app is opened.

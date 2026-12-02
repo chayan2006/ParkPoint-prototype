@@ -75,7 +75,7 @@ export function ProfileClient({ user }: { user: PublicUser }) {
         <Row href="/suggest" icon={Compass}>Where should I park?</Row>
         {user.role !== "rider" && <Row href="/attendant" icon={ShieldCheck}>Attendant view</Row>}
         {user.role === "admin" && <Row href="/admin" icon={ShieldCheck}>Admin dashboard</Row>}
-        {cfg.demoTools && <Row href="/demo" icon={FlaskConical}>Demo tools</Row>}
+        {cfg.demoTools && (cfg.mode === "demo" || user.role === "admin") && <Row href="/demo" icon={FlaskConical}>Demo tools</Row>}
       </Card>
 
       <section className="space-y-2">

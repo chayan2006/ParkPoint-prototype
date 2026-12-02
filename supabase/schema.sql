@@ -260,10 +260,17 @@ begin
   return new;
 end $$;
 
-drop trigger if exists on_auth_user_created on auth.users;
-create trigger on_auth_user_created
-after insert on auth.users
-for each row execute function public.handle_new_user();
+-- Optional: some Supabase projects don't allow triggers on auth tables. The app
+-- creates profiles itself, so skip quietly if this is not permitted.
+do $$
+begin
+  drop trigger if exists on_auth_user_created on auth.users;
+  create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+exception when insufficient_privilege then
+  raise notice 'Skipping auth.users trigger (not permitted on this project).';
+end $$;
 
 -- ---------- row level security ----------
 alter table public.lots              enable row level security;

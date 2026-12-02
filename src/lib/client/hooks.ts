@@ -12,6 +12,30 @@ export function useMe() {
 }
 
 let browserClient: SupabaseClient | null = null;
+let ticksChannel: ReturnType<SupabaseClient["channel"]> | null = null;
+const tickListeners = new Set<() => void>();
+
+/**
+ * One shared Realtime subscription for the whole page. Several components use
+ * useOccupancy at once; Supabase allows only one subscribe() per channel topic.
+ */
+function subscribeTicks(url: string, key: string, onTick: () => void) {
+  tickListeners.add(onTick);
+  if (!ticksChannel) {
+    browserClient ??= createClient(url, key, { auth: { persistSession: false } });
+    ticksChannel = browserClient
+      .channel("occupancy-ticks")
+      .on("postgres_changes", { event: "*", schema: "public", table: "occupancy_ticks" }, () => tickListeners.forEach((l) => l()))
+      .subscribe();
+  }
+  return () => {
+    tickListeners.delete(onTick);
+    if (tickListeners.size === 0 && ticksChannel && browserClient) {
+      void browserClient.removeChannel(ticksChannel);
+      ticksChannel = null;
+    }
+  };
+}
 
 /**
  * Live occupancy. Supabase mode: Realtime pushes a tick whenever a lot changes
@@ -27,14 +51,7 @@ export function useOccupancy() {
   const { mutate } = swr;
   useEffect(() => {
     if (!realtime) return;
-    browserClient ??= createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { persistSession: false } });
-    const channel = browserClient
-      .channel("occupancy")
-      .on("postgres_changes", { event: "*", schema: "public", table: "occupancy_ticks" }, () => mutate())
-      .subscribe();
-    return () => {
-      browserClient?.removeChannel(channel);
-    };
+    return subscribeTicks(cfg.supabaseUrl, cfg.supabaseAnonKey, () => void mutate());
   }, [realtime, cfg.supabaseUrl, cfg.supabaseAnonKey, mutate]);
   return swr;
 }
